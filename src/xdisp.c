@@ -4643,7 +4643,10 @@ compute_display_string_end (ptrdiff_t charpos, struct bidi_string_data *string,
   /* Look forward for the first character where the `display' property
      changes.  */
   if (OVERLAYP (overlay))
-    return OVERLAY_END (overlay);
+    {
+      ptrdiff_t ovendpos = OVERLAY_END (overlay);
+      return clip_to_bounds (BEGV, ovendpos, ZV);
+    }
 
   /* next-char-property-change doesn't support window OBJECTs.  */
   if (WINDOWP (object))
@@ -14060,10 +14063,17 @@ unwind_format_mode_line (Lisp_Object vector)
 
 	      current_buffer = XBUFFER (buffer);
 	      set_point_from_marker (AREF (vector, 11));
-	      ASET (vector, 11, Qnil);
 	      current_buffer = cb;
 	    }
 	}
+    }
+
+  /* Unchain the marker so that it does not slow down insertions and
+     deletions in its buffer until the next garbage collection.  */
+  if (MARKERP (AREF (vector, 11)))
+    {
+      unchain_marker (XMARKER (AREF (vector, 11)));
+      ASET (vector, 11, Qnil);
     }
 
   if (!NILP (AREF (vector, 6)))
@@ -19291,6 +19301,15 @@ run_window_scroll_functions (Lisp_Object window, struct text_pos startp)
       SET_TEXT_POS_FROM_MARKER (startp, w->start);
       /* In case the hook functions switch buffers.  */
       set_buffer_internal (XBUFFER (w->contents));
+      /* In case the hook functions changed the narrowing.  */
+      if (CHARPOS (startp) < BEGV || CHARPOS (startp) > ZV)
+	{
+	  ptrdiff_t cpos = CHARPOS (startp), bpos = BYTEPOS (startp);
+	  cpos = clip_to_bounds (BEGV, cpos, ZV);
+	  bpos = clip_to_bounds (BEGV_BYTE, bpos, ZV_BYTE);
+	  SET_TEXT_POS (startp, cpos, bpos);
+	  SET_MARKER_FROM_TEXT_POS (w->start, startp);
+	}
     }
 
   return startp;
@@ -20595,6 +20614,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
      value.  */
   /* Really select the buffer, for the sake of buffer-local
      variables.  */
+  record_unwind_current_buffer ();
   set_buffer_internal_1 (XBUFFER (w->contents));
 
   current_matrix_up_to_date_p
